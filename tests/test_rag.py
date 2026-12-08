@@ -10,7 +10,7 @@ import solgraph.api as api
 from solgraph.app import App
 from solgraph.config import Settings
 from solgraph.rag import (_retry_after, DocsIndex, GeminiEmbedder, HashEmbedder, LocalDocStore, Page,
-                          PgVectorStore, chunk_page, clean_mdx, evaluate, page_url, rrf)
+                          PgVectorStore, chunk_page, clean_mdx, evaluate, page_url, rerank, rrf)
 from solgraph.tools import build_tools
 
 RAW = """---
@@ -127,6 +127,28 @@ def test_evaluate_reports_hit_recall_and_mrr(index):
     h = res["hybrid"]
     assert h["hit@1"] == 0.75 and h["recall@3"] == 0.75 and h["mrr"] == 0.75
     assert h["misses"] == ["staking rewards"]
+
+
+class _ReverseReranker:
+    """Scores the last retrieved hit highest: every reranked list comes back reversed."""
+    model = "reverse"
+
+    def scores(self, query, texts):
+        return [float(i) for i in range(len(texts))]
+
+
+def test_rerank_reorders_by_score_and_keeps_k(index):
+    hits = index.search("rent exempt minimum balance", 3, "hybrid")
+    out = rerank(hits, "q", _ReverseReranker(), 2)
+    assert [h.url for h in out] == [hits[2].url, hits[1].url]
+
+
+def test_evaluate_scores_reranked_modes_beside_the_plain_ones(index):
+    res = evaluate(index, CASES, k=1, modes=("hybrid",), reranker=_ReverseReranker(), pool=3)
+    assert set(res) == {"hybrid", "hybrid+rerank"}
+    assert res["hybrid"]["hit@1"] == 1.0  # plain search puts the right page first
+    # Reversing the top 3 pushes it out of the top 1 whenever there were 3 pages to reorder.
+    assert res["hybrid+rerank"]["hit@1"] < 1.0
 
 
 def test_docs_tool(box, index):

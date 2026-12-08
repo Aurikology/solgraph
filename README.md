@@ -164,6 +164,7 @@ The project depends on `solana-agent-kit-py` 1.4.0 as asked, but as of 2026-11-0
 python -m solgraph docs ingest              # fetch, clean, chunk, embed, index (re-runs embed only what changed)
 python -m solgraph docs search "why does an account need a minimum balance" --mode hybrid
 python -m solgraph docs eval                # hit@1, recall@5 and MRR on 35 labelled questions, per mode
+python -m solgraph docs eval --rerank       # the same, plus each mode reranked by a local cross-encoder
 curl "http://127.0.0.1:8000/kb/search?q=priority+fees&mode=hybrid"
 ```
 
@@ -188,6 +189,20 @@ How it works (`solgraph/rag.py`):
 | Keyword only (Postgres full text) | 0.143 | 0.629 | 0.320 |
 
 Keeping one chunk per page raised recall@5 from 0.800 to 0.857 (hybrid) and from 0.829 to 0.914 (vector). Plain-language questions favour the embeddings: keyword search alone misses paraphrases, and on this set fusing it in helps the top hit but costs some recall. Hybrid stays the default because exact identifiers (`getSignaturesForAddress`) are where full text wins, and this set has few of them. The Gemini index has 900 of 1,223 chunks so far: the free tier's 1,000 embeddings a day ran out mid-ingest, and `docs ingest` will finish it after the reset, embedding only the rest.
+
+### Reranking: measured, not adopted
+
+A cross-encoder reads the question and each passage together, which often orders a short list better than embeddings do. `python -m solgraph docs eval --rerank [MODEL] [--pool 10]` scores every mode a second time, with its top 10 pages reordered by a local cross-encoder (fastembed, CPU). Same index and questions as above:
+
+| Mode | hit@1 | recall@5 | MRR | Added time per question |
+|---|---|---|---|---|
+| Hybrid (no reranker, the default) | 0.514 | 0.857 | 0.640 | |
+| Hybrid + `ms-marco-MiniLM-L-6-v2` | 0.457 | 0.800 | 0.607 | ~0.5 s |
+| Hybrid + `bge-reranker-base` | **0.571** | 0.800 | **0.664** | ~2.4 s |
+| Vector + `ms-marco-MiniLM-L-6-v2` | 0.514 | 0.857 | 0.658 | ~0.5 s |
+| Keyword + `ms-marco-MiniLM-L-6-v2` | 0.543 | 0.771 | 0.639 | ~0.5 s |
+
+The best reranker moved hit@1 by two questions out of 35 and lost recall, at about 2.4 s a question on a laptop CPU. The small one made hybrid worse. MS MARCO rerankers are trained on web search queries, not on beginner questions about Solana, and on a set this size these gains are within noise. So search does not rerank. The eval flag stays, to re-check when the question set grows or a domain-tuned reranker exists.
 
 Live: asked "why does a new account need a minimum SOL balance, and how is that amount worked out?", the agent (Gemini 3.5 Flash) called `search_solana_docs` and answered citing Account Structure, Modification Rules and Create a Token Account.
 
@@ -238,7 +253,7 @@ SOLGRAPH_TEST_PG_DSN=postgresql://... SOLGRAPH_TEST_REDIS_URL=redis://... python
 ## Roadmap
 
 1. Approval-gated writes on devnet only: transfer previews, a spending limit, and an explicit yes for every transaction.
-2. A reranking pass over the fused docs results, measured against the same eval set.
+2. ~~A reranking pass over the fused docs results, measured against the same eval set.~~ Measured: it did not earn its latency (see "Reranking: measured, not adopted"). Next for retrieval: grow the eval set past 35 questions, so that a change of 2-3 questions is a signal and not noise.
 
 ## License
 
