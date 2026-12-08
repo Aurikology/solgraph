@@ -10,6 +10,7 @@
   docs ingest [--sections a,b]     fetch the Solana docs, chunk, embed and index them
   docs search "<query>" [--mode M] search the docs index (hybrid, vector or keyword)
   docs eval [--k 5]                retrieval quality on evals/docs_retrieval.json, all modes
+  docs eval --rerank [MODEL]       ... and each mode reranked by a local cross-encoder
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from .app import App
 from .models import Address
-from .rag import DEFAULT_SECTIONS, DOCS_REPO, MODES, evaluate, fetch_pages
+from .rag import DEFAULT_SECTIONS, DOCS_REPO, MODES, CrossEncoderReranker, evaluate, fetch_pages
 from .rpc import RpcError
 
 EVAL_CASES = Path(__file__).resolve().parent.parent / "evals" / "docs_retrieval.json"
@@ -65,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
     de = d.add_parser("eval")
     de.add_argument("--k", type=int, default=5)
     de.add_argument("--cases", default=str(EVAL_CASES))
+    de.add_argument("--rerank", metavar="MODEL", nargs="?", const="Xenova/ms-marco-MiniLM-L-6-v2",
+                    help="also score each mode reranked by a local cross-encoder (fastembed)")
+    de.add_argument("--pool", type=int, default=10, help="pages the reranker reorders")
     a = p.parse_args(argv)
 
     if hasattr(a, "address"):
@@ -101,10 +105,12 @@ def _docs(app: App, a) -> int:
             print(f"{i}. [{h.score}] {h.title} > {h.section or '(intro)'}\n   {h.url}\n   {text}\n")
     else:
         cases = json.loads(Path(a.cases).read_text(encoding="utf-8"))
-        res = evaluate(idx, cases, a.k)
-        print(f"{len(cases)} questions, {idx.count()} chunks, k={a.k}")
+        reranker = CrossEncoderReranker(a.rerank) if a.rerank else None
+        res = evaluate(idx, cases, a.k, reranker=reranker, pool=a.pool)
+        print(f"{len(cases)} questions, {idx.count()} chunks, k={a.k}"
+              + (f", reranker {a.rerank} over the top {a.pool}" if reranker else ""))
         for mode, m in res.items():
-            print(f"  {mode:8} hit@1 {m['hit@1']:.3f}  recall@{a.k} {m[f'recall@{a.k}']:.3f}  "
+            print(f"  {mode:15} hit@1 {m['hit@1']:.3f}  recall@{a.k} {m[f'recall@{a.k}']:.3f}  "
                   f"MRR {m['mrr']:.3f}  misses {len(m['misses'])}")
         for q in res["hybrid"]["misses"]:
             print(f"  hybrid miss: {q}")

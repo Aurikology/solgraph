@@ -523,17 +523,53 @@ class DocsIndex:
         return self.store.count(self.embedder.model)
 
 
-def evaluate(index: DocsIndex, cases: list[dict], k: int = 5, modes=MODES) -> dict:
+class Reranker(Protocol):
+    model: str
+    def scores(self, query: str, texts: list[str]) -> list[float]: ...
+
+
+class CrossEncoderReranker:
+    """A cross-encoder reads the question and a passage together and scores the pair, which
+    can order a short list better than comparing two separate embeddings. Runs locally through
+    fastembed (`pip install "solgraph[local]"`). Measured on the eval set it did not earn its
+    cost (README, "Reranking"), so it is an eval option, not part of search."""
+
+    def __init__(self, model: str = "Xenova/ms-marco-MiniLM-L-6-v2",
+                 cache_dir: Path | str | None = None):
+        from fastembed.rerank.cross_encoder import TextCrossEncoder  # optional dependency
+
+        self.model = model
+        self._m = TextCrossEncoder(model, cache_dir=str(cache_dir or Path.home() / ".solgraph" / "models"))
+
+    def scores(self, query, texts):
+        return [float(s) for s in self._m.rerank(query, texts)]
+
+
+def rerank(hits: list[Hit], query: str, reranker: Reranker, k: int) -> list[Hit]:
+    """Reorder retrieved hits by the reranker's score (ties keep retrieval order), keep k."""
+    s = reranker.scores(query, [f"{h.title} > {h.section}\n{h.text}" for h in hits])
+    return [hits[i] for i in sorted(range(len(hits)), key=lambda i: -s[i])][:k]
+
+
+def evaluate(index: DocsIndex, cases: list[dict], k: int = 5, modes=MODES,
+             reranker: Reranker | None = None, pool: int = 10) -> dict:
     """Retrieval quality on labelled questions: each case is {"q": ..., "urls": [pages that
     answer it]}. hit@1 and recall@k count questions with a right page at rank 1 / in the top k;
-    MRR averages 1 / rank of the first right page (0 if none in the top k)."""
+    MRR averages 1 / rank of the first right page (0 if none in the top k). With a reranker,
+    each mode is also scored as "<mode>+rerank": its top `pool` pages reordered, top k kept."""
     qvecs = [index.embedder.embed_query(c["q"]) for c in cases]  # once, shared by every mode
+    runs = [(m, False) for m in modes] + ([(m, True) for m in modes] if reranker else [])
     out = {}
-    for mode in modes:
+    for mode, rr_on in runs:
         h1 = hk = rr = 0.0
         misses = []
         for case, qvec in zip(cases, qvecs):
-            urls = [h.url for h in index.search_vec(qvec, case["q"], k, mode)]
+            if rr_on:
+                hits = rerank(index.search_vec(qvec, case["q"], max(pool, k), mode), case["q"],
+                              reranker, k)
+            else:
+                hits = index.search_vec(qvec, case["q"], k, mode)
+            urls = [h.url for h in hits]
             rank = next((i for i, u in enumerate(urls, 1) if u in case["urls"]), None)
             h1 += rank == 1
             hk += rank is not None
@@ -541,6 +577,6 @@ def evaluate(index: DocsIndex, cases: list[dict], k: int = 5, modes=MODES) -> di
             if rank is None:
                 misses.append(case["q"])
         n = len(cases) or 1
-        out[mode] = {"hit@1": round(h1 / n, 3), f"recall@{k}": round(hk / n, 3),
+        out[mode + ("+rerank" if rr_on else "")] = {"hit@1": round(h1 / n, 3), f"recall@{k}": round(hk / n, 3),
                      "mrr": round(rr / n, 3), "misses": misses}
     return out
