@@ -31,7 +31,7 @@ question ─► LangChain agent (Gemini or Claude) ─► read-only tools ─►
 | Graph web page | Loaded a live devnet wallet through AGE in headless Chromium at 1366 px and 390 px: 16 addresses, 26 transfers, no console errors, no sideways scroll |
 | LangChain agent | **Live on Gemini 3.5 Flash against devnet:** it answered "what does this wallet hold and where did its SOL come from" from real tool calls, and refused a request to send SOL (and warned that the pasted key was compromised) |
 | Wallets vs programs | Live on devnet through AGE: 10 transactions gave 3 user wallets and 8 program-owned accounts, and the classifications were spot-checked against `getAccountInfo` |
-| Docs search (RAG) | 78 tests pass with AGE, pgvector and Redis running (store, chunker, embedder pacing, tool, `/kb/search`); full docs indexed in pgvector; retrieval measured on 35 labelled questions (below); agent answered a live question citing the docs; Docker stack healthy with the app reading the pgvector index (`/health`: `PgVectorStore`) |
+| Docs search (RAG) | 78 tests pass with AGE, pgvector and Redis running (store, chunker, embedder pacing, tool, `/kb/search`); full docs indexed in pgvector; retrieval measured on 85 labelled questions (below); agent answered a live question citing the docs; Docker stack healthy with the app reading the pgvector index (`/health`: `PgVectorStore`) |
 | Kraken portfolio | 21 tests against a fake Kraken, including Kraken's own published signing example, the read-only guard, pagination, rate limits and the buy-price maths. **Live on a real account** with a read-only key: all 13 ledger entries read, and every asset's buys, sales, staking rewards and referral bonuses add up to the balance Kraken reports, to the last unit |
 | Apache AGE backend | **Verified on Postgres 16 + AGE 1.6.0 (Docker):** the AGE integration test passes (56/56 with AGE and Redis, none skipped), and a live devnet `origin` trace wrote its transfers into the `solgraph` graph, read back with Cypher |
 
@@ -163,7 +163,7 @@ The project depends on `solana-agent-kit-py` 1.4.0 as asked, but as of 2026-11-0
 ```bash
 python -m solgraph docs ingest              # fetch, clean, chunk, embed, index (re-runs embed only what changed)
 python -m solgraph docs search "why does an account need a minimum balance" --mode hybrid
-python -m solgraph docs eval                # hit@1, recall@5 and MRR on 35 labelled questions, per mode
+python -m solgraph docs eval                # hit@1, recall@5 and MRR on 85 labelled questions, per mode
 python -m solgraph docs eval --rerank       # the same, plus each mode reranked by a local cross-encoder
 curl "http://127.0.0.1:8000/kb/search?q=priority+fees&mode=hybrid"
 ```
@@ -180,19 +180,26 @@ How it works (`solgraph/rag.py`):
 
 ### Measured retrieval quality
 
-`evals/docs_retrieval.json` holds 35 questions written the way a beginner would ask them, each labelled with the pages that answer it (written before any results were seen). Against the full index (1,217 chunks, `bge-base-en-v1.5`, pgvector, top 5, one chunk per page):
+`evals/docs_retrieval.json` holds 85 questions written the way a beginner would ask them, each labelled with the pages that answer it, written and checked against the page text before any results were seen. The first 35 date from v1.2.0; 50 more were added on 2026-12-14 for pages the first set never touched (token extensions, CPI costs, introspection, signing, more RPC methods). Against the full index (1,217 chunks, `bge-base-en-v1.5`, pgvector, top 5, one chunk per page):
 
-| Mode | hit@1 | recall@5 | MRR |
+| Mode | hit@1 | recall@5 | MRR | Questions missed in the top 5 |
+|---|---|---|---|---|
+| Hybrid (vector + full text, RRF), the default | 0.482 | 0.882 | 0.639 | 10 |
+| Vector only (HNSW, cosine) | **0.647** | **0.941** | **0.758** | 5 |
+| Keyword only (Postgres full text) | 0.200 | 0.565 | 0.329 | 37 |
+
+**The bigger set reverses the reason hybrid is the default.** On the original 35 (which still score exactly as before: hybrid 0.514 / 0.857 / 0.640, vector 0.486 / 0.914 / 0.651), hybrid led on hit@1 by one question, and it stayed the default because exact identifiers such as `getSignaturesForAddress` were expected to need full text. With 85 questions, vector alone ranks the right page first on 14 more questions than hybrid, and misses half as many. Split by question type:
+
+| Slice | Hybrid hit@1 / recall@5 | Vector hit@1 / recall@5 | Keyword hit@1 / recall@5 |
 |---|---|---|---|
-| Hybrid (vector + full text, RRF) | **0.514** | 0.857 | 0.640 |
-| Vector only (HNSW, cosine) | 0.486 | **0.914** | **0.651** |
-| Keyword only (Postgres full text) | 0.143 | 0.629 | 0.320 |
+| Identifiers (6, e.g. `getLatestBlockhash`, `sendTransaction skipPreflight`) | 1.000 / 1.000 | 1.000 / 1.000 | 0.833 / 1.000 |
+| Plain language (79) | 0.443 / 0.873 | **0.620 / 0.937** | 0.152 / 0.532 |
 
-Keeping one chunk per page raised recall@5 from 0.800 to 0.857 (hybrid) and from 0.829 to 0.914 (vector). Plain-language questions favour the embeddings: keyword search alone misses paraphrases, and on this set fusing it in helps the top hit but costs some recall. Hybrid stays the default because exact identifiers (`getSignaturesForAddress`) are where full text wins, and this set has few of them. The Gemini index has 900 of 1,223 chunks so far: the free tier's 1,000 embeddings a day ran out mid-ingest, and `docs ingest` will finish it after the reset, embedding only the rest.
+Every mode gets the identifiers right, because each RPC method has its own page titled with its name, so the embeddings find it too. On plain-language questions, fusing in full-text search pulls weak keyword matches into the top 5. On this set, equal-weight fusion costs more than it adds. The default is unchanged in this release; the next step is to measure a vector-weighted fusion against vector alone and switch to whichever wins (Roadmap). The Gemini index has 900 of 1,223 chunks so far: the free tier's 1,000 embeddings a day ran out mid-ingest, and `docs ingest` will finish it after the reset, embedding only the rest. Eval runs above set `SOLGRAPH_EMBED_MODEL=bge-base-en-v1.5`; with a Google key in `.env` the CLI otherwise picks the partial Gemini index.
 
 ### Reranking: measured, not adopted
 
-A cross-encoder reads the question and each passage together, which often orders a short list better than embeddings do. `python -m solgraph docs eval --rerank [MODEL] [--pool 10]` scores every mode a second time, with its top 10 pages reordered by a local cross-encoder (fastembed, CPU). Same index and questions as above:
+A cross-encoder reads the question and each passage together, which often orders a short list better than embeddings do. `python -m solgraph docs eval --rerank [MODEL] [--pool 10]` scores every mode a second time, with its top 10 pages reordered by a local cross-encoder (fastembed, CPU). Same index, measured on the original 35 questions:
 
 | Mode | hit@1 | recall@5 | MRR | Added time per question |
 |---|---|---|---|---|
@@ -253,7 +260,9 @@ SOLGRAPH_TEST_PG_DSN=postgresql://... SOLGRAPH_TEST_REDIS_URL=redis://... python
 ## Roadmap
 
 1. Approval-gated writes on devnet only: transfer previews, a spending limit, and an explicit yes for every transaction.
-2. ~~A reranking pass over the fused docs results, measured against the same eval set.~~ Measured: it did not earn its latency (see "Reranking: measured, not adopted"). Next for retrieval: grow the eval set past 35 questions, so that a change of 2-3 questions is a signal and not noise.
+2. ~~A reranking pass over the fused docs results, measured against the same eval set.~~ Measured: it did not earn its latency (see "Reranking: measured, not adopted").
+3. ~~Grow the eval set past 35 questions.~~ Done: 85 (2026-12-14). It showed vector-only beating the hybrid default on every metric.
+4. Measure a vector-weighted RRF (and vector alone) as the default search mode on the 85-question set; switch to the winner and re-run the reranker comparison on the larger set.
 
 ## License
 
