@@ -6,6 +6,19 @@ SolGraph is an AI-powered Solana assistant that uses LangChain and Apache AGE to
 
 **It is read-only.** It holds no private keys, has no tool that signs or sends anything, and defaults to devnet. A test fails if a write tool ever reaches the AI.
 
+![SolGraph graph view of a devnet wallet: one user wallet funded it 12 times, and it paid account rent into 14 program-owned accounts](docs/graph-ui.png)
+<sub>A live devnet wallet loaded through Apache AGE: one user wallet funded it 12 times, and it paid account rent into 14 program-owned accounts.</sub>
+
+**Ask it how Solana works, and it answers from the official docs with the pages cited** (live, 2026-12-14, excerpt; [full unedited answer](docs/examples/ask-priority-fees.md)):
+
+> **Q:** How do I pay extra so my transaction lands faster when the network is busy, and how is that fee worked out?
+>
+> **A:** ... you can pay a **Priority Fee** ... by including instructions from Solana's **Compute Budget Program**: `SetComputeUnitPrice` ... and `SetComputeUnitLimit` ... The priority fee is charged based on the **requested Compute Unit limit**, *not* the actual amount of compute units consumed ...
+>
+> *Sources:* [Fee Structure](https://solana.com/docs/core/fees/fee-structure) · [Compute Budget](https://solana.com/docs/core/fees/compute-budget) · [Fees](https://solana.com/docs/core/fees)
+
+Retrieval is measured, not assumed: on 85 labelled questions the right page is in the top 5 for 88% with the default hybrid search, 94% with vector alone ([Docs search](#docs-search-rag)).
+
 ```
 question ─► LangChain agent (Gemini or Claude) ─► read-only tools ─► Solana RPC     (balances, history)
                                              │        └──► Jupiter / Agent Kit (token names, prices)
@@ -115,7 +128,7 @@ uvicorn solgraph.api:app        # then open http://127.0.0.1:8000
 
 Type a wallet and press Load: it pulls the last 15 transactions from Solana and draws every transfer within one to three hops, in rings by distance, coloured by what each address is. Repeated transfers between the same two addresses are merged into one edge (`12× 0.0323638 SOL` is the total). Click an address to open it in the Solana explorer or load its own history.
 
-![SolGraph graph view of a devnet wallet: one user wallet funded it 12 times, and it paid account rent into 14 program-owned accounts](docs/graph-ui.png)
+The screenshot at the top of this page is that view.
 
 ### Use Apache AGE instead of the in-memory graph
 
