@@ -214,17 +214,28 @@ Every mode gets the identifiers right, because each RPC method has its own page 
 
 ### Reranking: measured, not adopted
 
-A cross-encoder reads the question and each passage together, which often orders a short list better than embeddings do. `python -m solgraph docs eval --rerank [MODEL] [--pool 10]` scores every mode a second time, with its top 10 pages reordered by a local cross-encoder (fastembed, CPU). Same index, measured on the original 35 questions:
+A cross-encoder reads the question and each passage together, which often orders a short list better than embeddings do. `python -m solgraph docs eval --rerank [MODEL] [--pool 10]` scores every mode a second time, with its top 10 pages reordered by a local cross-encoder (fastembed, CPU); `--modes vector` limits the run to the modes you name.
+
+On the full 85 questions, over vector search (the default), 2026-12-15:
+
+| Mode | hit@1 | recall@5 | MRR |
+|---|---|---|---|
+| Vector (the default) | **0.647** | **0.941** | **0.758** |
+| Vector + `ms-marco-MiniLM-L-6-v2` | 0.565 | 0.882 | 0.697 |
+
+Question by question, the reranker moved the right page up on 14 questions and down on 24. It put the right page first on 10 questions where vector search had not, and lost it on 17 where vector search had. `bge-reranker-base`, the best of the first round below, has not been rerun on this set: the run was stopped when the laptop ran low on memory.
+
+The first round used the original 35 questions, when hybrid was the default:
 
 | Mode | hit@1 | recall@5 | MRR | Added time per question |
 |---|---|---|---|---|
-| Hybrid (no reranker, the default) | 0.514 | 0.857 | 0.640 | |
+| Hybrid (no reranker, the default then) | 0.514 | 0.857 | 0.640 | |
 | Hybrid + `ms-marco-MiniLM-L-6-v2` | 0.457 | 0.800 | 0.607 | ~0.5 s |
 | Hybrid + `bge-reranker-base` | **0.571** | 0.800 | **0.664** | ~2.4 s |
 | Vector + `ms-marco-MiniLM-L-6-v2` | 0.514 | 0.857 | 0.658 | ~0.5 s |
 | Keyword + `ms-marco-MiniLM-L-6-v2` | 0.543 | 0.771 | 0.639 | ~0.5 s |
 
-The best reranker moved hit@1 by two questions out of 35 and lost recall, at about 2.4 s a question on a laptop CPU. The small one made hybrid worse. MS MARCO rerankers are trained on web search queries, not on beginner questions about Solana, and on a set this size these gains are within noise. So search does not rerank. The eval flag stays, to re-check when the question set grows or a domain-tuned reranker exists.
+There the best reranker moved hit@1 by two questions out of 35 and lost recall, at about 2.4 s a question on a laptop CPU. The small one made hybrid worse, and on the larger set it makes vector search worse too. MS MARCO rerankers are trained on web search queries, not on beginner questions about Solana, and on 35 questions a two-question gain is within noise. So search does not rerank. The eval flag stays, to re-check the larger model or a domain-tuned one.
 
 Live: asked "why does a new account need a minimum SOL balance, and how is that amount worked out?", the agent (Gemini 3.5 Flash) called `search_solana_docs` and answered citing Account Structure, Modification Rules and Create a Token Account.
 
@@ -278,7 +289,7 @@ SOLGRAPH_TEST_PG_DSN=postgresql://... SOLGRAPH_TEST_REDIS_URL=redis://... python
 2. ~~A reranking pass over the fused docs results, measured against the same eval set.~~ Measured: it did not earn its latency (see "Reranking: measured, not adopted").
 3. ~~Grow the eval set past 35 questions.~~ Done: 85 (2026-12-14). It showed vector-only beating the hybrid default on every metric.
 4. ~~Measure a vector-weighted RRF against vector alone and switch to the winner.~~ Done (2026-12-14): vector alone beat 2x and 3x weighting on every metric and is now the default.
-5. Re-run the reranker comparison on the 85-question set, over vector search.
+5. Re-run `bge-reranker-base` on the 85-question set, over vector search. The small MiniLM reranker is done (2026-12-15): it made vector search worse.
 
 ## License
 

@@ -158,6 +158,8 @@ def test_evaluate_scores_reranked_modes_beside_the_plain_ones(index):
     assert res["hybrid"]["hit@1"] == 1.0  # plain search puts the right page first
     # Reversing the top 3 pushes it out of the top 1 whenever there were 3 pages to reorder.
     assert res["hybrid+rerank"]["hit@1"] < 1.0
+    assert res["hybrid"]["ranks"] == [1] * len(CASES)
+    assert len(res["hybrid+rerank"]["ranks"]) == len(CASES) and res["hybrid+rerank"]["rerank_s"] >= 0
 
 
 def test_docs_tool(box, index):
