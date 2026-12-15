@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import solgraph.api as api
 from solgraph.app import App
 from solgraph.config import Settings
-from solgraph.rag import (_retry_after, DocsIndex, GeminiEmbedder, HashEmbedder, LocalDocStore, Page,
+from solgraph.rag import (MODES, _retry_after, DocsIndex, GeminiEmbedder, HashEmbedder, LocalDocStore, Page,
                           PgVectorStore, chunk_page, clean_mdx, evaluate, page_url, rerank, rrf)
 from solgraph.tools import build_tools
 
@@ -91,6 +91,15 @@ def test_long_sections_split_with_overlap():
     assert first_of_second in chunks[0].text  # the last paragraph carries over
 
 
+def test_rrf_weighted():
+    # weight 2 on the first list: its rank 2 (2/62) beats the second list's rank 1 (1/61)
+    s = rrf(["a", "b"], ["c"], k=60, weights=(2.0, 1.0))
+    assert sorted(s, key=s.get, reverse=True) == ["a", "b", "c"]
+    assert abs(s["b"] - 2 / 62) < 1e-12 and abs(s["c"] - 1 / 61) < 1e-12
+    # equal weights give the unweighted scores
+    assert rrf(["a"], ["a"], weights=(1.0, 1.0)) == rrf(["a"], ["a"])
+
+
 def test_rrf():
     s = rrf(["a", "b"], ["b", "c"], k=60)
     assert s["b"] == pytest.approx(1 / 62 + 1 / 61)
@@ -123,7 +132,7 @@ def test_reingest_embeds_only_what_changed(index, tmp_path):
 
 def test_evaluate_reports_hit_recall_and_mrr(index):
     res = evaluate(index, CASES + [{"q": "staking rewards", "urls": ["https://nowhere"]}], k=3)
-    assert set(res) == {"hybrid", "vector", "keyword"}
+    assert set(res) == set(MODES)  # hybrid, vector, keyword and the vector-weighted fusions
     h = res["hybrid"]
     assert h["hit@1"] == 0.75 and h["recall@3"] == 0.75 and h["mrr"] == 0.75
     assert h["misses"] == ["staking rewards"]

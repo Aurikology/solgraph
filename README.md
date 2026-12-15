@@ -17,7 +17,7 @@ SolGraph is an AI-powered Solana assistant that uses LangChain and Apache AGE to
 >
 > *Sources:* [Fee Structure](https://solana.com/docs/core/fees/fee-structure) · [Compute Budget](https://solana.com/docs/core/fees/compute-budget) · [Fees](https://solana.com/docs/core/fees)
 
-Retrieval is measured, not assumed: on 85 labelled questions the right page is in the top 5 for 88% with the default hybrid search, 94% with vector alone ([Docs search](#docs-search-rag)).
+Retrieval is measured, not assumed: on 85 labelled questions the right page is in the top 5 for 94% with the default vector search, against 88% for hybrid fusion, which was the default until it was measured ([Docs search](#docs-search-rag)).
 
 ```
 question ─► LangChain agent (Gemini or Claude) ─► read-only tools ─► Solana RPC     (balances, history)
@@ -187,7 +187,7 @@ How it works (`solgraph/rag.py`):
 - **Cleaning and chunking.** MDX front matter, JSX components and client code samples are stripped. Pages are split at `##`/`###` headings, long sections again at paragraph breaks with one paragraph of overlap, and each chunk is embedded with its "Page > Section" title.
 - **Embeddings.** `gemini-embedding-2` (with a free key, documents and queries embedded with their own task types, cut to 768 dimensions) or `bge-base-en-v1.5` run locally through ONNX (`pip install "solgraph[local]"`, no key). Pick with `SOLGRAPH_EMBED_MODEL`. Both fit one `vector(768)` column, and each row records its model, so the two indexes live side by side.
 - **Store.** pgvector in the same Postgres as the Apache AGE graph (`db/Dockerfile` adds pgvector 0.8 to the AGE image). An HNSW index serves cosine search, a generated, weighted `tsvector` column with a GIN index serves full-text search. Without Postgres the index is a JSON file in `~/.solgraph/` with brute-force cosine and BM25.
-- **Hybrid retrieval.** The top 40 by vector and the top 40 by full text are fused with Reciprocal Rank Fusion (k = 60) in one SQL statement. Embeddings catch paraphrases; full text catches exact names such as `getSignaturesForAddress`.
+- **Retrieval.** The default is vector search (HNSW, cosine), chosen by the eval below. `--mode hybrid` fuses the top 40 by vector and the top 40 by full text with Reciprocal Rank Fusion (k = 60) in one SQL statement; `hybrid-v2` and `hybrid-v3` weight the vector ranking 2x and 3x; `keyword` is full text alone.
 - **Incremental ingest.** A chunk's id hashes its model, page, heading and text, so a re-run embeds only new or changed chunks and deletes the stale ones.
 - **Free-tier pacing.** Gemini's free tier counts every text as a request: 100 a minute and 1,000 a day per model. The embedder paces itself to 90 a minute (`SOLGRAPH_EMBED_PER_MINUTE`) and honours the API's retry delay.
 
@@ -197,8 +197,10 @@ How it works (`solgraph/rag.py`):
 
 | Mode | hit@1 | recall@5 | MRR | Questions missed in the top 5 |
 |---|---|---|---|---|
-| Hybrid (vector + full text, RRF), the default | 0.482 | 0.882 | 0.639 | 10 |
-| Vector only (HNSW, cosine) | **0.647** | **0.941** | **0.758** | 5 |
+| Vector only (HNSW, cosine), **the default since 2026-12-14** | **0.647** | **0.941** | **0.758** | 5 |
+| Hybrid, vector weighted 3x (`hybrid-v3`) | 0.612 | 0.906 | 0.727 | 8 |
+| Hybrid, vector weighted 2x (`hybrid-v2`) | 0.565 | 0.871 | 0.688 | 11 |
+| Hybrid, equal weights (RRF), the default until 2026-12-14 | 0.482 | 0.882 | 0.639 | 10 |
 | Keyword only (Postgres full text) | 0.200 | 0.565 | 0.329 | 37 |
 
 **The bigger set reverses the reason hybrid is the default.** On the original 35 (which still score exactly as before: hybrid 0.514 / 0.857 / 0.640, vector 0.486 / 0.914 / 0.651), hybrid led on hit@1 by one question, and it stayed the default because exact identifiers such as `getSignaturesForAddress` were expected to need full text. With 85 questions, vector alone ranks the right page first on 14 more questions than hybrid, and misses half as many. Split by question type:
@@ -208,7 +210,7 @@ How it works (`solgraph/rag.py`):
 | Identifiers (6, e.g. `getLatestBlockhash`, `sendTransaction skipPreflight`) | 1.000 / 1.000 | 1.000 / 1.000 | 0.833 / 1.000 |
 | Plain language (79) | 0.443 / 0.873 | **0.620 / 0.937** | 0.152 / 0.532 |
 
-Every mode gets the identifiers right, because each RPC method has its own page titled with its name, so the embeddings find it too. On plain-language questions, fusing in full-text search pulls weak keyword matches into the top 5. On this set, equal-weight fusion costs more than it adds. The default is unchanged in this release; the next step is to measure a vector-weighted fusion against vector alone and switch to whichever wins (Roadmap). The Gemini index has 900 of 1,223 chunks so far: the free tier's 1,000 embeddings a day ran out mid-ingest, and `docs ingest` will finish it after the reset, embedding only the rest. Eval runs above set `SOLGRAPH_EMBED_MODEL=bge-base-en-v1.5`; with a Google key in `.env` the CLI otherwise picks the partial Gemini index.
+Every mode gets the identifiers right, because each RPC method has its own page titled with its name, so the embeddings find it too. On plain-language questions, fusing in full-text search pulls weak keyword matches into the top 5. On this set, equal-weight fusion costs more than it adds. Weighting the vector ranking 2x and then 3x closes part of the gap, but every step toward vector alone helps and none of them passes it. So the agent's docs tool, the CLI and `/kb/search` now search by vector alone, and the fusions stay available as modes. Vector alone still misses 5 questions, all in plain language: delegating token spending, closing an empty token account for its rent, simulating a transaction, the compute cost of a CPI, and a mint's total supply. The Gemini index has 900 of 1,223 chunks so far: the free tier's 1,000 embeddings a day ran out mid-ingest, and `docs ingest` will finish it after the reset, embedding only the rest. Eval runs above set `SOLGRAPH_EMBED_MODEL=bge-base-en-v1.5`; with a Google key in `.env` the CLI otherwise picks the partial Gemini index.
 
 ### Reranking: measured, not adopted
 
@@ -275,7 +277,8 @@ SOLGRAPH_TEST_PG_DSN=postgresql://... SOLGRAPH_TEST_REDIS_URL=redis://... python
 1. Approval-gated writes on devnet only: transfer previews, a spending limit, and an explicit yes for every transaction.
 2. ~~A reranking pass over the fused docs results, measured against the same eval set.~~ Measured: it did not earn its latency (see "Reranking: measured, not adopted").
 3. ~~Grow the eval set past 35 questions.~~ Done: 85 (2026-12-14). It showed vector-only beating the hybrid default on every metric.
-4. Measure a vector-weighted RRF (and vector alone) as the default search mode on the 85-question set; switch to the winner and re-run the reranker comparison on the larger set.
+4. ~~Measure a vector-weighted RRF against vector alone and switch to the winner.~~ Done (2026-12-14): vector alone beat 2x and 3x weighting on every metric and is now the default.
+5. Re-run the reranker comparison on the 85-question set, over vector search.
 
 ## License
 
