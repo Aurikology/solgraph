@@ -297,15 +297,25 @@ class HashEmbedder:
 
 # --- store and search ----------------------------------------------------------------------------
 
-MODES = ("hybrid", "vector", "keyword")
+MODES = ("hybrid", "vector", "keyword", "hybrid-v2", "hybrid-v3")
+# Vector alone beat every fusion on the 85-question eval (README, "Measured retrieval quality"),
+# so it is what the agent's docs tool and the CLI use unless a mode is asked for.
+DEFAULT_MODE = "vector"
+
+# (vector weight, full-text weight) in the fused score. "hybrid-vN" weights the vector ranking N
+# times the full-text one: on plain-language questions equal weights let weak keyword matches
+# into the top 5 (README, "Measured retrieval quality"), so these test how much vector to trust.
+MODE_WEIGHTS = {"hybrid": (1.0, 1.0), "vector": (1.0, 0.0), "keyword": (0.0, 1.0),
+                "hybrid-v2": (2.0, 1.0), "hybrid-v3": (3.0, 1.0)}
 
 
-def rrf(*rankings: list[str], k: int = RRF_K) -> dict[str, float]:
-    """Reciprocal Rank Fusion: score(d) = sum over lists of 1 / (k + rank of d in that list)."""
+def rrf(*rankings: list[str], k: int = RRF_K, weights: tuple[float, ...] | None = None) -> dict[str, float]:
+    """Reciprocal Rank Fusion: score(d) = sum over lists of w / (k + rank of d in that list)."""
     score: dict[str, float] = {}
-    for ranking in rankings:
+    for i, ranking in enumerate(rankings):
+        w = 1.0 if weights is None else weights[i]
         for rank, cid in enumerate(ranking, 1):
-            score[cid] = score.get(cid, 0.0) + 1.0 / (k + rank)
+            score[cid] = score.get(cid, 0.0) + w / (k + rank)
     return score
 
 
@@ -353,13 +363,14 @@ class LocalDocStore:
     def count(self, model=None):
         return sum(1 for r in self.rows.values() if model is None or r["model"] == model)
 
-    def search(self, qvec, qtext, model, k=5, mode="hybrid", candidates=40):
+    def search(self, qvec, qtext, model, k=5, mode=DEFAULT_MODE, candidates=40):
         rows = [r for r in self.rows.values() if r["model"] == model]
         by_vec = sorted(rows, key=lambda r: -sum(a * b for a, b in zip(qvec, r["vec"])))
         vec_rank = [r["id"] for r in by_vec[:candidates]]
         kw_rank = self._bm25(rows, qtext)[:candidates]
-        ranked = {"vector": rrf(vec_rank), "keyword": rrf(kw_rank),
-                  "hybrid": rrf(vec_rank, kw_rank)}[mode]
+        vw, kw = MODE_WEIGHTS[mode]
+        ranked = rrf(vec_rank, kw_rank, weights=(vw, kw))
+        ranked = {i: sc for i, sc in ranked.items() if sc > 0}  # a zero-weight list adds nothing
         best = sorted(ranked, key=ranked.get, reverse=True)[:k]
         return [Hit(self.rows[i]["url"], self.rows[i]["title"], self.rows[i]["section"],
                     self.rows[i]["text"], round(ranked[i], 5)) for i in best]
@@ -450,8 +461,9 @@ class PgVectorStore:
                 cur.execute(f"SELECT count(*) FROM public.{self.t} WHERE model = %s", (model,))
             return cur.fetchone()[0]
 
-    def search(self, qvec, qtext, model, k=5, mode="hybrid", candidates=40):
-        use_vec, use_kw = mode in ("hybrid", "vector"), mode in ("hybrid", "keyword")
+    def search(self, qvec, qtext, model, k=5, mode=DEFAULT_MODE, candidates=40):
+        vw, kw = MODE_WEIGHTS[mode]
+        use_vec, use_kw = vw > 0, kw > 0
         sql = f"""
             WITH vec AS (
                 SELECT id, row_number() OVER (ORDER BY embedding OPERATOR(public.<=>) %(q)s::public.vector) AS r
@@ -463,7 +475,7 @@ class PgVectorStore:
                 WHERE %(use_kw)s AND model = %(m)s AND tsv @@ query
                 ORDER BY ts_rank_cd(tsv, query) DESC LIMIT %(n)s),
             fused AS (
-                SELECT id, COALESCE(1.0 / (%(rk)s + vec.r), 0) + COALESCE(1.0 / (%(rk)s + kw.r), 0) AS score
+                SELECT id, COALESCE(%(vw)s / (%(rk)s + vec.r), 0) + COALESCE(%(kw)s / (%(rk)s + kw.r), 0) AS score
                 FROM vec FULL OUTER JOIN kw USING (id))
             SELECT d.url, d.title, d.section, d.body, f.score
             FROM fused f JOIN public.{self.t} d USING (id)
@@ -473,7 +485,8 @@ class PgVectorStore:
         text = " or ".join(t for t in _terms(qtext) if t not in ("or", "and", "not")) or "-"
         with self.conn.cursor() as cur:
             cur.execute(sql, {"q": _vec_literal(qvec), "m": model, "n": candidates, "k": k,
-                              "text": text, "rk": RRF_K, "use_vec": use_vec, "use_kw": use_kw})
+                              "text": text, "rk": RRF_K, "use_vec": use_vec, "use_kw": use_kw,
+                              "vw": vw, "kw": kw})
             return [Hit(u, t, s, b, round(float(sc), 5)) for u, t, s, b, sc in cur.fetchall()]
 
 
@@ -507,12 +520,12 @@ class DocsIndex:
         removed = self.store.prune({c.id for c in chunks}, m)
         return IngestReport(commit, len(pages), len(chunks), len(new), removed)
 
-    def search(self, query: str, k: int = 5, mode: str = "hybrid") -> list[Hit]:
+    def search(self, query: str, k: int = 5, mode: str = DEFAULT_MODE) -> list[Hit]:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         return self.search_vec(self.embedder.embed_query(query), query, k, mode)
 
-    def search_vec(self, qvec, query: str, k: int = 5, mode: str = "hybrid") -> list[Hit]:
+    def search_vec(self, qvec, query: str, k: int = 5, mode: str = DEFAULT_MODE) -> list[Hit]:
         """Best chunk per page: three sections of one page in the top five crowd out the other
         pages a question may need. Asks the store for 4k chunks, keeps the first per URL."""
         hits = self.store.search(qvec, query, self.embedder.model, k * 4, mode)

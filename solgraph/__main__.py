@@ -8,7 +8,7 @@
   ask      "<question>"            one question to the AI guide
   chat                             talk to the AI guide (GOOGLE_API_KEY or ANTHROPIC_API_KEY)
   docs ingest [--sections a,b]     fetch the Solana docs, chunk, embed and index them
-  docs search "<query>" [--mode M] search the docs index (hybrid, vector or keyword)
+  docs search "<query>" [--mode M] search the docs index (hybrid, vector, keyword, hybrid-v2/-v3 = vector weighted 2x/3x)
   docs eval [--k 5]                retrieval quality on evals/docs_retrieval.json, all modes
   docs eval --rerank [MODEL]       ... and each mode reranked by a local cross-encoder
 """
@@ -24,7 +24,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from .app import App
 from .models import Address
-from .rag import DEFAULT_SECTIONS, DOCS_REPO, MODES, CrossEncoderReranker, evaluate, fetch_pages
+from .rag import DEFAULT_MODE, DEFAULT_SECTIONS, DOCS_REPO, MODES, CrossEncoderReranker, evaluate, fetch_pages
 from .rpc import RpcError
 
 EVAL_CASES = Path(__file__).resolve().parent.parent / "evals" / "docs_retrieval.json"
@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     di.add_argument("--ref", default="main", help="branch, tag or commit of " + DOCS_REPO)
     ds = d.add_parser("search")
     ds.add_argument("query")
-    ds.add_argument("--mode", choices=MODES, default="hybrid")
+    ds.add_argument("--mode", choices=MODES, default=DEFAULT_MODE)
     ds.add_argument("--k", type=int, default=5)
     de = d.add_parser("eval")
     de.add_argument("--k", type=int, default=5)
@@ -112,8 +112,8 @@ def _docs(app: App, a) -> int:
         for mode, m in res.items():
             print(f"  {mode:15} hit@1 {m['hit@1']:.3f}  recall@{a.k} {m[f'recall@{a.k}']:.3f}  "
                   f"MRR {m['mrr']:.3f}  misses {len(m['misses'])}")
-        for q in res["hybrid"]["misses"]:
-            print(f"  hybrid miss: {q}")
+        for q in res[DEFAULT_MODE]["misses"]:
+            print(f"  {DEFAULT_MODE} miss: {q}")
     return 0
 
 

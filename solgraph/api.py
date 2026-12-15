@@ -73,7 +73,7 @@ def health():
 
 @app.get("/kb/search")
 def kb_search(q: str = Query(min_length=3, max_length=300),
-              mode: Literal["hybrid", "vector", "keyword"] = "hybrid", k: int = 5):
+              mode: Literal["hybrid", "vector", "keyword", "hybrid-v2", "hybrid-v3"] = "vector", k: int = 5):
     """Search the Solana docs index directly: hybrid (default), vector-only or keyword-only."""
     docs = core().box.docs
     if docs is None:
