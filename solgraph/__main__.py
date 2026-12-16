@@ -21,8 +21,10 @@ import json
 import sys
 from pathlib import Path
 
+from langchain_core.exceptions import ModelError
 from pydantic import TypeAdapter, ValidationError
 
+from .agent import MissingKey, ask
 from .app import App
 from .models import Address
 from .rag import DEFAULT_MODE, DEFAULT_SECTIONS, DOCS_REPO, MODES, CrossEncoderReranker, evaluate, fetch_pages
@@ -82,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         return _run(a)
-    except RpcError as e:
+    except (RpcError, MissingKey, ModelError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
 
@@ -150,14 +152,13 @@ def _run(a) -> int:
     elif a.cmd == "kraken":
         _print(box.my_kraken_portfolio(a.asset))
     else:
-        from .agent import ask
-
+        agent = app.agent  # a missing key stops here, before the chat prompt appears
         if a.cmd == "ask":
-            print(ask(app.agent, a.question))
+            print(ask(agent, a.question))
         else:
             print("SolGraph chat (read-only). Empty line to quit.")
             while (q := input("> ").strip()):
-                print(ask(app.agent, q), "\n")
+                print(ask(agent, q), "\n")
     return 0
 
 

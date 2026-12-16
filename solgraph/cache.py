@@ -85,7 +85,7 @@ class SqliteCache:
 
 class RedisCache:
     def __init__(self, url: str):
-        import redis  # optional dependency: pip install "solgraph[redis]"
+        import redis  # optional dependency: uv pip install -p .venv -e ".[redis]"
 
         self.r = redis.Redis.from_url(url, socket_connect_timeout=5)
         self.r.ping()  # fail at startup with a clear error, not on the first question

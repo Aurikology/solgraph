@@ -38,6 +38,13 @@ def test_api_routes(client):
     assert page.status_code == 200 and "cytoscape" in page.text and "/graph?depth=" in page.text
 
 
+def test_ask_without_a_key_is_a_503_with_advice(client, monkeypatch):
+    for k in ("GOOGLE_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    r = client.post("/ask", json={"question": "what is rent?"})
+    assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["detail"]
+
+
 DSN = os.environ.get("SOLGRAPH_TEST_PG_DSN")
 
 
