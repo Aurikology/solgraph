@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SolGraph: see who a Solana wallet trades with</title>
+<meta name="description" content="A read-only Solana assistant. Explore a recorded transfer graph, and see how measuring the docs search reversed a design choice.">
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg:#f7f7f5; --panel:#fff; --ink:#1c1c1a; --ink2:#60605b; --line:#e3e3de; --accent:#6a4cff; --rest:#92928c; color-scheme:light dark; }
+  @media (prefers-color-scheme:dark) { :root { --bg:#121211; --panel:#1b1b19; --ink:#ecece8; --ink2:#a3a39c; --line:#2c2c29; --accent:#9a86ff; --rest:#7d7d77; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  main { max-width:1080px; margin:0 auto; padding:48px 20px 64px; }
+  h1 { font-size:clamp(26px,5vw,38px); line-height:1.2; letter-spacing:-.015em; margin:0 0 12px; text-wrap:balance; }
+  h2 { font-size:21px; margin:52px 0 6px; } p { margin:0 0 14px; max-width:68ch; } .sub { color:var(--ink2); } .small { font-size:14px; } a { color:var(--accent); }
+  .wallets { display:flex; flex-wrap:wrap; gap:8px; margin:18px 0 12px; align-items:center; font-size:15px; }
+  .wallets button { font:14px ui-monospace,Consolas,monospace; color:var(--ink); background:var(--panel); border:1px solid var(--rest); border-radius:8px; padding:9px 12px; cursor:pointer; }
+  .wallets button[aria-pressed=true] { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); } button:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  iframe { width:100%; height:640px; border:1px solid var(--line); border-radius:10px; background:var(--panel); display:block; margin-bottom:10px; }
+  @media (max-width:760px) { iframe { height:900px; } }
+  .bars { display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:12px 16px; max-width:760px; margin:20px 0 12px; align-items:center; font-size:15px; }
+  .track { display:flex; align-items:center; gap:10px; } .bar { height:18px; border-radius:0 4px 4px 0; background:var(--rest); flex:none; } .bar.hi { background:var(--accent); } .best { font-weight:650; }
+  @media (max-width:560px) { .bars { grid-template-columns:1fr; gap:3px; } .track { margin-bottom:9px; } }
+  footer { margin-top:52px; padding-top:16px; border-top:1px solid var(--line); font-size:14px; color:var(--ink2); }
+</style>
+</head>
+<body>
+<main>
+  <h1>See who a Solana wallet trades with, and where its money came from.</h1>
+  <p class="sub"><a href="https://github.com/Aurikology/solgraph">SolGraph</a> reads a wallet's history from the blockchain, stores it as a graph, and lets an AI assistant answer questions about it. It is read-only: it holds no private keys and can't send anything.</p>
+
+  <h2>Explore a graph</h2>
+  <p>This is the app's own page, running on real answers I recorded from Solana's public test network. Pick a wallet, change the number of hops, or click a dot for details. Scroll to zoom in.</p>
+  <div class="wallets" id="wallets"><span>Recorded wallets:</span></div>
+  <iframe id="ex" title="SolGraph explorer on recorded data" loading="lazy"></iframe>
+  <p class="sub small" id="when"></p>
+
+  <h2>The search upgrade that made search worse</h2>
+  <p>The assistant also answers questions about how Solana works by searching its official docs. The usual advice is to combine search by meaning with keyword search, so that was the default. Then I wrote 85 test questions and measured it. Dropping the keyword half raised the share of questions with the right page first from 48% to 65%.</p>
+  <div class="bars" id="bars"></div>
+  <p class="sub small">How often the right page came first, over 85 labelled questions. I also tried a small second model that reorders the results. That made it worse as well, so it isn't used.</p>
+
+  <footer>Python, LangChain, Apache AGE and pgvector on Postgres, FastAPI. The <a href="https://github.com/Aurikology/solgraph#readme">README</a> has the method, every number and how to run it on any wallet.</footer>
+</main>
+<script>
+const D = __DATA__;  // filled in by scripts/build_site.py
+const $ = (id) => document.getElementById(id);
+const show = (w) => { $("ex").src = `explorer/?wallet=${w}`; document.querySelectorAll("#wallets button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.w === w)); };
+for (const w of D.wallets) {
+  const b = document.createElement("button"); b.dataset.w = w; b.textContent = `${w.slice(0, 4)}…${w.slice(-4)}`; b.onclick = () => show(w); $("wallets").append(b);
+}
+show(D.wallets[0]);
+$("when").textContent = `Recorded on ${new Date(D.takenAt + "T12:00").toLocaleDateString("en", { year: "numeric", month: "long", day: "numeric" })}. Test-network coins have no value. Each wallet shows its 15 most recent transactions at that time.`;
+const NAMES = [[/^Vector only/, "By meaning only (used now)"], [/weighted 3x/, "Combined, meaning counts 3x"], [/weighted 2x/, "Combined, meaning counts 2x"], [/equal weights/, "Combined equally (the old default)"], [/^Keyword only/, "Keywords only"]];
+$("bars").innerHTML = D.rows.map((r) => `<div class="${r.default ? "best" : ""}">${NAMES.find(([re]) => re.test(r.mode))[1]}</div><div class="track"><div class="bar ${r.default ? "hi" : ""}" style="width:${r.hit1 * 80 / D.rows[0].hit1}%"></div><span class="${r.default ? "best" : ""}">${Math.round(r.hit1 * 100)}%</span></div>`).join("");
+</script>
+</body>
+</html>

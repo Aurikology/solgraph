@@ -6,6 +6,8 @@ SolGraph is an AI-powered Solana assistant that uses LangChain and Apache AGE to
 
 **It is read-only.** It holds no private keys, has no tool that signs or sends anything, and defaults to devnet. A test fails if a write tool ever reaches the AI.
 
+**[Try the graph view in your browser](https://aurikology.github.io/solgraph/)**, on answers recorded from devnet (`scripts/snapshot.py`).
+
 ![SolGraph graph view of a devnet wallet: one user wallet funded it 12 times, and it paid account rent into 14 program-owned accounts](docs/graph-ui.png)
 <sub>A live devnet wallet loaded through Apache AGE: one user wallet funded it 12 times, and it paid account rent into 14 program-owned accounts.</sub>
 
@@ -32,7 +34,7 @@ question ─► LangChain agent (Gemini or Claude) ─► read-only tools ─►
                          one Postgres holds both: the AGE graph and the pgvector docs index
 ```
 
-## Status (v1.4.1, 2026-12-16)
+## Status (v1.5.0, 2026-12-16)
 
 | Part | Verified how |
 |---|---|
