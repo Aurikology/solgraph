@@ -8,9 +8,10 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
+from langchain_core.exceptions import ModelError
 from pydantic import BaseModel, Field, ValidationError
 
-from .agent import ask
+from .agent import MissingKey, ask
 from .app import App
 from .graph import neighborhood
 from .ingest import classify_unknown
@@ -106,5 +107,9 @@ def origin(address: Address, mint: Mint, depth: int = 3):
 def ask_route(q: Question):
     try:
         return {"answer": ask(core().agent, q.question)}
+    except MissingKey as e:
+        raise HTTPException(503, str(e)) from e
+    except ModelError as e:
+        raise HTTPException(502, str(e)) from e
     except ValidationError as e:
         raise HTTPException(422, str(e)) from e

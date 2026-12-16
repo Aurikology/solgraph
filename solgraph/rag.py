@@ -245,7 +245,7 @@ class GeminiEmbedder:
 
 class LocalEmbedder:
     """BAAI bge-base-en-v1.5 through fastembed (ONNX, CPU): 768 dimensions like the Gemini index,
-    no API key and no quota. `pip install "solgraph[local]"`; the model (about 200 MB) downloads
+    no API key and no quota. the `local` extra; the model (about 200 MB) downloads
     once into ~/.solgraph/models. Queries get BGE's retrieval instruction prefix, passages don't."""
 
     NAMES = {"bge-base-en-v1.5": "BAAI/bge-base-en-v1.5"}
@@ -544,7 +544,7 @@ class Reranker(Protocol):
 class CrossEncoderReranker:
     """A cross-encoder reads the question and a passage together and scores the pair, which
     can order a short list better than comparing two separate embeddings. Runs locally through
-    fastembed (`pip install "solgraph[local]"`). Measured on the eval set it did not earn its
+    fastembed (the `local` extra). Measured on the eval set it did not earn its
     cost (README, "Reranking"), so it is an eval option, not part of search."""
 
     def __init__(self, model: str = "Xenova/ms-marco-MiniLM-L-6-v2",

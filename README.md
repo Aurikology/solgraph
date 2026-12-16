@@ -32,11 +32,11 @@ question ─► LangChain agent (Gemini or Claude) ─► read-only tools ─►
                          one Postgres holds both: the AGE graph and the pgvector docs index
 ```
 
-## Status (v1.3, 2026-11-11)
+## Status (v1.4.1, 2026-12-16)
 
 | Part | Verified how |
 |---|---|
-| RPC reads, transfer parsing, in-memory graph, tracing, monitoring, CLI | 54 offline tests, and the CLI run against live Solana devnet |
+| RPC reads, transfer parsing, in-memory graph, tracing, monitoring, CLI | Offline tests, and the CLI run from a fresh clone with no keys against live Solana devnet (2026-12-16) |
 | Token lookup and prices | Tests, and live lookups of USDC, JUP and BONK against Jupiter |
 | FastAPI routes | In-process tests (`TestClient`) |
 | RPC cache | Unit tests for every store, a live Redis round trip, and the cold/warm devnet timing below |
@@ -105,12 +105,14 @@ A free Gemini key: https://aistudio.google.com/apikey. The default model is `gem
 ### Try it without an API key
 
 ```bash
-python -m solgraph balances <address>
-python -m solgraph history  <address> --limit 10
-python -m solgraph origin   <address> SOL
+python -m solgraph balances 4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T
+python -m solgraph history  4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T --limit 10
+python -m solgraph origin   4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T SOL
 python -m solgraph token    USDC
-python -m solgraph watch    <address>
+python -m solgraph watch    4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T
 ```
+
+That address is an example with activity on devnet. Any wallet address works. Activate the environment first (`.venv\Scripts\activate`, or `source .venv/bin/activate`).
 
 ### Ask the AI guide
 
@@ -152,7 +154,7 @@ $$) AS (src agtype, dst agtype, amount agtype);
 
 - **No keys.** `SolanaAgentKit(...)` is never constructed: it requires a private key and logs it in plain text at startup (`solana_agent_kit/agent/__init__.py:100` in 1.4.0).
 - **Closed tool list.** `tools.ALLOWED` is the whole list. `tests/test_agent.py` fails if any tool name looks like a write action.
-- **Only read RPC methods.** A test checks that `rpc.py` calls only `getBalance`, `getTokenAccountsByOwner`, `getSignaturesForAddress` and `getTransaction`.
+- **Only read RPC methods.** A test checks that `rpc.py` calls only `getBalance`, `getTokenAccountsByOwner`, `getSignaturesForAddress`, `getTransaction` and `getMultipleAccounts`.
 - **Validated input.** Every address goes through a base58 check (Pydantic) before it reaches the network. Values are checked again before going into a Cypher query, so a crafted string can't break out of it.
 - **Kraken is read-only twice over.** The key you create only gets "Query Funds" and "Query Ledger Entries", and `kraken.py` refuses every private method except `Balance` and `Ledgers` before anything is sent (tested). The key and secret are read from the environment, never stored in settings or printed.
 - **Copycat tokens.** Tickers aren't unique on Solana. Jupiter's verified list is checked first, and anything unverified comes with a warning.
@@ -185,7 +187,7 @@ How it works (`solgraph/rag.py`):
 
 - **Corpus.** The `intro`, `core`, `tokens` and `rpc/http` sections of [solana-foundation/solana-com](https://github.com/solana-foundation/solana-com), fetched at a pinned commit: 149 pages, 1,223 chunks. The docs are GPL-3.0, so they are fetched at ingest time and never committed here.
 - **Cleaning and chunking.** MDX front matter, JSX components and client code samples are stripped. Pages are split at `##`/`###` headings, long sections again at paragraph breaks with one paragraph of overlap, and each chunk is embedded with its "Page > Section" title.
-- **Embeddings.** `gemini-embedding-2` (with a free key, documents and queries embedded with their own task types, cut to 768 dimensions) or `bge-base-en-v1.5` run locally through ONNX (`pip install "solgraph[local]"`, no key). Pick with `SOLGRAPH_EMBED_MODEL`. Both fit one `vector(768)` column, and each row records its model, so the two indexes live side by side.
+- **Embeddings.** `gemini-embedding-2` (with a free key, documents and queries embedded with their own task types, cut to 768 dimensions) or `bge-base-en-v1.5` run locally through ONNX (`uv pip install -p .venv -e ".[local]"`, no key). Pick with `SOLGRAPH_EMBED_MODEL`. Both fit one `vector(768)` column, and each row records its model, so the two indexes live side by side.
 - **Store.** pgvector in the same Postgres as the Apache AGE graph (`db/Dockerfile` adds pgvector 0.8 to the AGE image). An HNSW index serves cosine search, a generated, weighted `tsvector` column with a GIN index serves full-text search. Without Postgres the index is a JSON file in `~/.solgraph/` with brute-force cosine and BM25.
 - **Retrieval.** The default is vector search (HNSW, cosine), chosen by the eval below. `--mode hybrid` fuses the top 40 by vector and the top 40 by full text with Reciprocal Rank Fusion (k = 60) in one SQL statement; `hybrid-v2` and `hybrid-v3` weight the vector ranking 2x and 3x; `keyword` is full text alone.
 - **Incremental ingest.** A chunk's id hashes its model, page, heading and text, so a re-run embeds only new or changed chunks and deletes the stale ones.
@@ -203,7 +205,7 @@ How it works (`solgraph/rag.py`):
 | Hybrid, equal weights (RRF), the default until 2026-12-14 | 0.482 | 0.882 | 0.639 | 10 |
 | Keyword only (Postgres full text) | 0.200 | 0.565 | 0.329 | 37 |
 
-**The bigger set reverses the reason hybrid is the default.** On the original 35 (which still score exactly as before: hybrid 0.514 / 0.857 / 0.640, vector 0.486 / 0.914 / 0.651), hybrid led on hit@1 by one question, and it stayed the default because exact identifiers such as `getSignaturesForAddress` were expected to need full text. With 85 questions, vector alone ranks the right page first on 14 more questions than hybrid, and misses half as many. Split by question type:
+**The bigger set reversed the reason hybrid was the default.** On the original 35 (which still score exactly as before: hybrid 0.514 / 0.857 / 0.640, vector 0.486 / 0.914 / 0.651), hybrid led on hit@1 by one question, and it stayed the default because exact identifiers such as `getSignaturesForAddress` were expected to need full text. With 85 questions, vector alone ranks the right page first on 14 more questions than hybrid, and misses half as many. Split by question type:
 
 | Slice | Hybrid hit@1 / recall@5 | Vector hit@1 / recall@5 | Keyword hit@1 / recall@5 |
 |---|---|---|---|
@@ -266,7 +268,7 @@ Every RPC read goes through a cache keyed by endpoint, method and parameters. Ho
 | `getMultipleAccounts` (account kinds) | 1 hour | Owners almost never change |
 | Balances, signature lists | 15 seconds | They change with every transaction; 15 s absorbs the burst one question causes |
 
-The store is a SQLite file in `~/.solgraph/` by default. Set `SOLGRAPH_REDIS_URL` to use Redis instead (`docker compose up -d redis`, then `redis://127.0.0.1:6380/0`; `pip install "solgraph[redis]"`). `SOLGRAPH_CACHE=off` turns it off. `/health` reports hits and misses.
+The store is a SQLite file in `~/.solgraph/` by default. Set `SOLGRAPH_REDIS_URL` to use Redis instead (`docker compose up -d redis`, then `redis://127.0.0.1:6380/0`; `uv pip install -p .venv -e ".[redis]"`). `SOLGRAPH_CACHE=off` turns it off. `/health` reports hits and misses.
 
 Measured on live devnet, loading the same 20-transaction history twice: **34.8 s cold, 2.7 s warm** with SQLite, and 33.0 s cold, 3.3 s warm with Redis. Most of the warm time is Python start-up.
 
@@ -274,7 +276,7 @@ Measured on live devnet, loading the same 20-transaction history twice: **34.8 s
 
 ```bash
 python -m pytest            # against a fake RPC, a fake model and a hashing embedder, no network
-SOLGRAPH_TEST_PG_DSN=postgresql://... SOLGRAPH_TEST_REDIS_URL=redis://... python -m pytest   # also AGE, pgvector and Redis: 99 tests
+SOLGRAPH_TEST_PG_DSN=postgresql://... SOLGRAPH_TEST_REDIS_URL=redis://... python -m pytest   # also AGE, pgvector and Redis: 110 tests in all
 ```
 
 ## Known limits

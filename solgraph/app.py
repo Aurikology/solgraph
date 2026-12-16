@@ -24,8 +24,8 @@ def open_docs(s: Settings) -> tuple[DocsIndex | None, str | None]:
         embedder = make_embedder(s.embed_model, key, s.embed_per_minute)
         return DocsIndex(open_docstore(s.pg_dsn), embedder), None
     except ImportError:
-        return None, (f"Docs search with {s.embed_model} needs fastembed: "
-                      'pip install "solgraph[local]", or set GOOGLE_API_KEY to use Gemini.')
+        return None, (f"Docs search with {s.embed_model} needs fastembed: run "
+                      'uv pip install -p .venv -e ".[local]" in the solgraph folder, or set GOOGLE_API_KEY to use Gemini.')
     except (ConnectionError, ValueError) as e:
         return None, str(e)
 
