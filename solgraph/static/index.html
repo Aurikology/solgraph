@@ -122,7 +122,7 @@ const $ = (id) => document.getElementById(id);
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const short = (a) => a === "SOL" ? "SOL" : a.slice(0, 4) + "…" + a.slice(-4);
 const fmt = (x) => Number(x).toLocaleString(undefined, { maximumSignificantDigits: 6 });
-let network = "devnet", cy = null, busy = false;
+let network = "devnet", cy = null, busy = false, shown = null;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -173,20 +173,21 @@ function draw(g) {
   ];
   $("empty").hidden = g.edges.length > 0;
   if (!g.edges.length) $("empty").textContent = "No transfers loaded for this wallet yet.";
+  shown = g.center;
   if (cy) cy.destroy();
   cy = cytoscape({
     container: $("cy"), elements: els, wheelSensitivity: 0.25,
     style: [
       { selector: "node", style: { "background-color": (n) => color[n.data("kind")] || color.unknown,
         label: "data(label)", color: css("--ink"), "font-size": 10, "text-valign": "bottom",
-        "text-margin-y": 4, width: 18, height: 18,
+        "text-margin-y": 4, "min-zoomed-font-size": 7, width: 18, height: 18,
         "font-family": "ui-monospace, Consolas, monospace" } },
       { selector: "node[center = 1]", style: { width: 30, height: 30, "border-width": 3,
         "border-color": css("--accent") } },
       { selector: "node:selected", style: { "border-width": 3, "border-color": css("--ink") } },
       { selector: "edge", style: { width: (e) => Math.min(1.2 + Math.log2(e.data("n")), 5), "line-color": css("--edge"),
         "target-arrow-color": css("--edge"), "target-arrow-shape": "triangle",
-        "curve-style": "bezier", label: "data(label)", "font-size": 8, color: css("--muted"),
+        "curve-style": "bezier", label: "data(label)", "font-size": 8, "min-zoomed-font-size": 6, color: css("--muted"),
         "text-rotation": "autorotate", "text-background-color": css("--bg"),
         "text-background-opacity": 1, "text-background-padding": 1 } },
     ],
@@ -235,6 +236,7 @@ async function load(a) {
 }
 
 $("f").addEventListener("submit", (ev) => { ev.preventDefault(); load($("addr").value.trim()); });
+$("depth").addEventListener("change", () => { if (shown) { $("addr").value = shown; load(shown); } });
 
 api("/health").then((h) => {
   network = h.network;
